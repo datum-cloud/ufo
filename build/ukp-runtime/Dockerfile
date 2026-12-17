@@ -83,7 +83,7 @@ ARG UKP_REMOTE_CNI_VERSION=6:0.1.1-36+2a1d84a-2staging+deb13
 
 # The kernel ukpd gives to images packaged without one. The ukpd launcher
 # imports it from /usr/lib/ukp/guest/linux when the package is installed.
-ARG UKP_GUESTKERNEL_LINUX_VERSION=6:0.16.7-b42e9de-2staging+deb13
+ARG UKP_GUESTKERNEL_LINUX_VERSION=6:0.16.8-46b9894-2staging+deb13
 
 # Install the ukp packages from the vendor repo. The BuildKit secret provides
 # the apt basic-auth credentials at /etc/apt/auth.conf.d/unikraft.conf for the
