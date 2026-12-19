@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,10 @@ type outputWriter struct {
 	path            string
 	rotateSizeBytes int64
 	rotateMaxAge    time.Duration
-	stats           *stats
+	// rotateMaxFiles caps how many rotated files are kept, whatever their
+	// age. 0 keeps them all until rotateMaxAge.
+	rotateMaxFiles int
+	stats          *stats
 }
 
 func newOutputWriter(path string, rotateSizeBytes int64, rotateMaxAge time.Duration, stats *stats) *outputWriter {
@@ -148,16 +152,21 @@ func (w *outputWriter) rotateIfNeeded() {
 	}
 	w.stats.rotations.Add(1)
 	log.Printf("rotate done from=%s to=%s size_bytes=%d threshold_bytes=%d", w.path, rotated, info.Size(), w.rotateSizeBytes)
+	w.cleanupOldRotations()
 }
 
-// cleanupOldRotations deletes rotated files older than rotateMaxAge. This is
-// a disk-safety backstop, not the primary cleanup path — the correct owner
-// of deletion is Vector, which alone knows a file was fully shipped
-// downstream. Age is read from the rotation timestamp embedded in the
+// cleanupOldRotations deletes rotated files older than rotateMaxAge, and the
+// oldest ones beyond rotateMaxFiles. The count is what bounds the space used:
+// where the output is on a tmpfs, every file kept is charged to this
+// container's memory, and age alone lets that grow with the node's traffic.
+//
+// The age limit is a disk-safety backstop, not the primary cleanup path. The
+// correct owner of deletion is Vector, which alone knows a file was fully
+// shipped downstream. Age is read from the rotation timestamp embedded in the
 // filename by rotateIfNeeded, not the file's mtime (which rename does not
 // update).
 func (w *outputWriter) cleanupOldRotations() {
-	if w.rotateMaxAge <= 0 {
+	if w.rotateMaxAge <= 0 && w.rotateMaxFiles <= 0 {
 		return
 	}
 	matches, err := filepath.Glob(w.path + ".*")
@@ -165,6 +174,11 @@ func (w *outputWriter) cleanupOldRotations() {
 		log.Printf("rotate cleanup_error err=%v", err)
 		return
 	}
+	type rotation struct {
+		path string
+		ts   int64
+	}
+	var kept []rotation
 	now := time.Now()
 	for _, f := range matches {
 		idx := strings.LastIndex(f, ".")
@@ -177,7 +191,8 @@ func (w *outputWriter) cleanupOldRotations() {
 			continue
 		}
 		age := now.Sub(time.Unix(ts, 0))
-		if age < w.rotateMaxAge {
+		if w.rotateMaxAge <= 0 || age < w.rotateMaxAge {
+			kept = append(kept, rotation{path: f, ts: ts})
 			continue
 		}
 		if err := os.Remove(f); err != nil {
@@ -186,5 +201,17 @@ func (w *outputWriter) cleanupOldRotations() {
 		}
 		w.stats.rotationDeletes.Add(1)
 		log.Printf("rotate deleted reason=age_backstop path=%s age=%s max_age=%s", f, age.Round(time.Second), w.rotateMaxAge)
+	}
+	if w.rotateMaxFiles <= 0 || len(kept) <= w.rotateMaxFiles {
+		return
+	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].ts < kept[j].ts })
+	for _, r := range kept[:len(kept)-w.rotateMaxFiles] {
+		if err := os.Remove(r.path); err != nil {
+			log.Printf("rotate delete_error path=%s err=%v", r.path, err)
+			continue
+		}
+		w.stats.rotationDeletes.Add(1)
+		log.Printf("rotate deleted reason=max_files path=%s max_files=%d", r.path, w.rotateMaxFiles)
 	}
 }

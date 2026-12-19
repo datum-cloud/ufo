@@ -81,6 +81,10 @@ spec:
             # fully shipped.
             - -rotate-size-mb=64
             - -rotate-max-age=48h
+            # /var/run is a tmpfs on our hosts, so these files count against
+            # this container's memory limit: at most 64MB being written plus
+            # one 64MB rotated file.
+            - -rotate-max-files=1
           env:
             # The projector follows ukpd on this node, because the guests die
             # with it, and finds the ukp-runtime pod by this node name.
