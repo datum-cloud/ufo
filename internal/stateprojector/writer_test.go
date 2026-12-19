@@ -2,6 +2,7 @@ package stateprojector
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,74 @@ func TestCleanupOldRotations(t *testing.T) {
 	w2.cleanupOldRotations()
 	if _, err := os.Stat(veryOld); err != nil {
 		t.Errorf("rotateMaxAge=0 must disable the backstop: %v", err)
+	}
+}
+
+// However much is written, only the newest rotated files are kept, so the space
+// used does not grow with traffic.
+func TestRotationKeepsAtMostMaxFiles(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "vm-state.usage")
+	w := newOutputWriter(out, 1, 48*time.Hour, &stats{})
+	w.rotateMaxFiles = 1
+
+	now := time.Now()
+	older := fmt.Sprintf("%s.%d", out, now.Add(-3*time.Hour).Unix())
+	newer := fmt.Sprintf("%s.%d", out, now.Add(-time.Hour).Unix())
+	notOurs := out + ".garbage"
+	for _, f := range []string{older, newer, notOurs, out} {
+		if err := os.WriteFile(f, []byte("xx"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, err := os.Open(newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	w.rotateIfNeeded()
+
+	left, err := filepath.Glob(out + ".*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 {
+		t.Fatalf("files left = %v, want the newest rotation and the file that is not ours", left)
+	}
+	for _, f := range []string{older, newer} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("%s should be deleted, stat err = %v", f, err)
+		}
+	}
+	if _, err := os.Stat(notOurs); err != nil {
+		t.Errorf("non-numeric-suffixed file must not be touched: %v", err)
+	}
+	if got := w.stats.rotationDeletes.Load(); got != 2 {
+		t.Errorf("rotationDeletes counter = %d, want 2", got)
+	}
+	if b, err := io.ReadAll(reader); err != nil || string(b) != "xx" {
+		t.Errorf("a reader with the deleted file open read %q, err %v", b, err)
+	}
+}
+
+// With no age limit, the count still applies.
+func TestRotationMaxFilesWithoutMaxAge(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "vm-state.usage")
+	w := newOutputWriter(out, 0, 0, &stats{})
+	w.rotateMaxFiles = 1
+	older := fmt.Sprintf("%s.%d", out, 1000)
+	newer := fmt.Sprintf("%s.%d", out, 2000)
+	for _, f := range []string{older, newer} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.cleanupOldRotations()
+	if _, err := os.Stat(older); !os.IsNotExist(err) {
+		t.Errorf("the older rotation should be deleted, stat err = %v", err)
+	}
+	if _, err := os.Stat(newer); err != nil {
+		t.Errorf("the newest rotation should survive: %v", err)
 	}
 }
 

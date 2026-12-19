@@ -57,6 +57,7 @@ type Config struct {
 	Debug           bool
 	RotateSizeBytes int64
 	RotateMaxAge    time.Duration
+	RotateMaxFiles  int
 	// NodeName is the node this projector runs on, used to find the
 	// ukp-runtime pod beside it and follow when ukpd starts (see
 	// runtime_pod.go).
@@ -102,6 +103,7 @@ func New(cfg Config) (*Service, error) {
 	namespaces := newNamespaceIndex()
 	pods := newPodIndex(namespaces, st, cfg.Debug)
 	out := newOutputWriter(cfg.OutputPath, cfg.RotateSizeBytes, cfg.RotateMaxAge, st)
+	out.rotateMaxFiles = cfg.RotateMaxFiles
 	store := newCheckpointStore(cfg.EventsPath)
 	proc := newProcessor(pods, out, store, st, cfg.Debug, cfg.FlushInterval)
 	source := newFileSource(cfg.EventsPath, proc, st)

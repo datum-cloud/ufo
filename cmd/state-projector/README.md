@@ -426,6 +426,15 @@ It should rarely if ever fire in a healthy system; if `rotation_deletes` in
 the `stats` heartbeat is climbing, something upstream (Vector, or the
 `billing-usage-collector-unikraft` pipeline) is stuck or missing.
 
+`-rotate-max-files` (default `1`) is what bounds the space. On a host where
+`/var/run` is a tmpfs, the output and every rotated file are charged to this
+container's memory, so keeping them by age alone lets a busy node reach the
+memory limit before the first one is old enough to delete. With the defaults
+the files take at most about 128MB. A reader that still has a deleted file
+open reads it to the end. A reader that was down for longer than one rotation
+misses what was in the deleted file. Vector tails only the current path, so a
+restarted Vector never read a rotated file anyway.
+
 ```
 rotate done from=/var/run/ukp/vm-state.usage to=/var/run/ukp/vm-state.usage.1755600000 size_bytes=67108992 threshold_bytes=67108864
 rotate deleted reason=age_backstop path=/var/run/ukp/vm-state.usage.1755400000 age=48h2m1s max_age=48h0m0s
